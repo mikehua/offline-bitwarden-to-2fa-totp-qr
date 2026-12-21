@@ -1,6 +1,9 @@
-# 2FA Migrate
+# Offline Bitwarden to 2FA TOTP QR
 
-A zero-storage, zero-backend, single-file offline web application (`index.html`) that extracts TOTP 2FA tokens from an unencrypted Bitwarden JSON export in memory and renders scannable QR codes onto `<canvas>` elements.
+A zero-storage, zero-backend, single-file offline web application (`index.html`) that extracts TOTP 2FA tokens from an unencrypted Bitwarden JSON export strictly in memory and renders scannable QR codes onto `<canvas>` elements for Google Authenticator, Authy, and other standard TOTP apps.
+
+**Live site:** [mikehua.github.io/offline-bitwarden-to-2fa-totp-qr](https://mikehua.github.io/offline-bitwarden-to-2fa-totp-qr/)  
+**Air-gapped / offline use:** Download [`index.html`](index.html) and open it directly in your browser (`file://`).
 
 ## Usage
 
