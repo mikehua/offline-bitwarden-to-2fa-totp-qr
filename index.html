@@ -1,0 +1,2310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; form-action 'none'; base-uri 'none';">
+  <meta name="referrer" content="no-referrer">
+  <title>2FA Migrate — Offline Bitwarden TOTP to QR</title>
+  <style>
+    :root {
+      --bg: #0b0f14;
+      --surface: #121821;
+      --surface-2: #18202c;
+      --surface-3: #1e2837;
+      --border: #263244;
+      --border-strong: #37475e;
+      --text: #f1f5f9;
+      --text-muted: #94a3b8;
+      --text-dim: #64748b;
+      --accent: #38bdf8;
+      --accent-soft: rgba(56, 189, 248, 0.14);
+      --success: #22c55e;
+      --success-soft: rgba(34, 197, 94, 0.14);
+      --warning: #f59e0b;
+      --warning-soft: rgba(245, 158, 11, 0.15);
+      --danger: #ef4444;
+      --danger-soft: rgba(239, 68, 68, 0.15);
+      --radius: 12px;
+      --radius-sm: 8px;
+      --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, input, select {
+      font: inherit;
+      color: inherit;
+    }
+
+    button {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      border-radius: var(--radius-sm);
+      padding: 0.5rem 0.9rem;
+      font-weight: 500;
+      transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+    }
+
+    button:hover:not(:disabled) {
+      background: var(--surface-3);
+      border-color: var(--border-strong);
+    }
+
+    button:focus-visible, input:focus-visible, select:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .app-shell {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 1.25rem 1.25rem 3rem;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      gap: 1.25rem;
+    }
+
+    /* Header */
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      padding: 1rem 1.25rem;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+    }
+
+    .brand {
+      display: flex;
+      flex-direction: column;
+      gap: 0.2rem;
+    }
+
+    .brand-title-row {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      flex-wrap: wrap;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 1.25rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .pill-offline {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--success);
+      background: var(--success-soft);
+      border: 1px solid rgba(34, 197, 94, 0.35);
+      padding: 0.15rem 0.55rem;
+      border-radius: 999px;
+    }
+
+    .brand-sub {
+      margin: 0;
+      font-size: 0.85rem;
+      color: var(--text-muted);
+    }
+
+    .btn-wipe {
+      background: var(--danger-soft);
+      border-color: rgba(239, 68, 68, 0.5);
+      color: #fecaca;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      padding: 0.55rem 1rem;
+    }
+
+    .btn-wipe:hover:not(:disabled) {
+      background: rgba(239, 68, 68, 0.28);
+      border-color: var(--danger);
+      color: #ffffff;
+    }
+
+    .btn-primary {
+      background: var(--accent-soft);
+      border-color: rgba(56, 189, 248, 0.45);
+      color: #e0f2fe;
+      font-weight: 600;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: rgba(56, 189, 248, 0.24);
+      border-color: var(--accent);
+    }
+
+    /* Dropzone & Initial Panel */
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1.5rem;
+    }
+
+    .notice-box {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--accent);
+      border-radius: var(--radius-sm);
+      padding: 0.9rem 1rem;
+      font-size: 0.88rem;
+      color: var(--text-muted);
+      margin-bottom: 1.25rem;
+    }
+
+    .notice-box strong {
+      color: var(--text);
+    }
+
+    .dropzone {
+      border: 2px dashed var(--border-strong);
+      border-radius: var(--radius);
+      padding: 2.75rem 1.5rem;
+      text-align: center;
+      background: rgba(24, 32, 44, 0.55);
+      transition: border-color 0.15s ease, background-color 0.15s ease;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.8rem;
+    }
+
+    .dropzone.is-dragover {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    .dropzone-icon {
+      width: 44px;
+      height: 44px;
+      color: var(--accent);
+    }
+
+    .dropzone h2 {
+      margin: 0;
+      font-size: 1.1rem;
+      font-weight: 600;
+    }
+
+    .dropzone p {
+      margin: 0;
+      font-size: 0.88rem;
+      color: var(--text-muted);
+      max-width: 460px;
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    /* Alert Banner */
+    .alert {
+      border-radius: var(--radius-sm);
+      padding: 0.9rem 1rem;
+      font-size: 0.9rem;
+      border: 1px solid;
+      margin-top: 1rem;
+    }
+
+    .alert-error {
+      background: var(--danger-soft);
+      border-color: rgba(239, 68, 68, 0.5);
+      color: #fecaca;
+    }
+
+    .alert-info {
+      background: var(--accent-soft);
+      border-color: rgba(56, 189, 248, 0.45);
+      color: #e0f2fe;
+    }
+
+    .alert h3 {
+      margin: 0 0 0.35rem;
+      font-size: 0.95rem;
+    }
+
+    .alert p {
+      margin: 0;
+    }
+
+    /* Summary Bar */
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 0.75rem;
+    }
+
+    .stat-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 0.8rem 1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.15rem;
+    }
+
+    .stat-label {
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      font-weight: 600;
+    }
+
+    .stat-value {
+      font-size: 1.4rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .stat-extracted .stat-value { color: var(--success); }
+    .stat-skipped .stat-value { color: var(--text-muted); }
+    .stat-errors .stat-value { color: var(--warning); }
+    .stat-progress .stat-value { color: var(--accent); }
+
+    .diagnostics-toggle {
+      margin-top: 0.3rem;
+      padding: 0.25rem 0.5rem;
+      font-size: 0.76rem;
+      align-self: flex-start;
+    }
+
+    .diagnostics-panel {
+      background: var(--surface);
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      border-radius: var(--radius-sm);
+      padding: 0.9rem 1rem;
+      font-size: 0.85rem;
+    }
+
+    .diagnostics-panel h3 {
+      margin: 0 0 0.5rem;
+      font-size: 0.92rem;
+      color: #fde68a;
+    }
+
+    .diagnostics-list {
+      margin: 0;
+      padding-left: 1.2rem;
+      color: var(--text-muted);
+      max-height: 180px;
+      overflow-y: auto;
+    }
+
+    .diagnostics-list li {
+      margin-bottom: 0.25rem;
+    }
+
+    /* Controls Toolbar */
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 0.85rem 1rem;
+    }
+
+    .toolbar-left {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.6rem;
+      flex: 1 1 320px;
+    }
+
+    .search-wrap {
+      position: relative;
+      flex: 1 1 220px;
+      max-width: 380px;
+    }
+
+    .search-input {
+      width: 100%;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 0.5rem 2.2rem 0.5rem 0.75rem;
+      font-size: 0.9rem;
+    }
+
+    .search-clear {
+      position: absolute;
+      right: 0.35rem;
+      top: 50%;
+      transform: translateY(-50%);
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      padding: 0.2rem 0.4rem;
+      font-size: 0.85rem;
+    }
+
+    .filter-select {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 0.5rem 0.7rem;
+      font-size: 0.88rem;
+    }
+
+    .segmented {
+      display: inline-flex;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 2px;
+      gap: 2px;
+    }
+
+    .segmented button {
+      border: none;
+      background: transparent;
+      padding: 0.38rem 0.75rem;
+      font-size: 0.85rem;
+      border-radius: 6px;
+      color: var(--text-muted);
+    }
+
+    .segmented button[aria-pressed="true"] {
+      background: var(--surface-3);
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    /* Single Card View */
+    .single-view {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 1rem;
+    }
+
+    .single-nav {
+      width: 100%;
+      max-width: 720px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }
+
+    .single-counter {
+      font-size: 0.92rem;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+      text-align: center;
+    }
+
+    .single-card {
+      width: 100%;
+      max-width: 720px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1.5rem;
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 1.5rem;
+      align-items: center;
+    }
+
+    .single-card.is-done {
+      border-color: rgba(34, 197, 94, 0.55);
+    }
+
+    @media (max-width: 680px) {
+      .single-card {
+        grid-template-columns: 1fr;
+        justify-items: center;
+        text-align: center;
+      }
+      .card-meta {
+        width: 100%;
+        align-items: center;
+      }
+      .secret-row {
+        justify-content: center;
+      }
+    }
+
+    .qr-frame {
+      background: #ffffff;
+      border-radius: var(--radius-sm);
+      padding: 14px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+      max-width: 100%;
+    }
+
+    .qr-frame canvas {
+      display: block;
+      image-rendering: pixelated;
+      max-width: 100%;
+      height: auto;
+    }
+
+    .card-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 0.7rem;
+      min-width: 0;
+    }
+
+    .card-issuer {
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--accent);
+      font-weight: 700;
+      word-break: break-word;
+    }
+
+    .card-title {
+      margin: 0;
+      font-size: 1.25rem;
+      font-weight: 700;
+      word-break: break-word;
+    }
+
+    .card-user {
+      font-size: 0.92rem;
+      color: var(--text-muted);
+      word-break: break-word;
+      font-family: var(--font-mono);
+    }
+
+    .badges-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.4rem;
+    }
+
+    .badge-warn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+      font-size: 0.76rem;
+      font-weight: 600;
+      color: #fde68a;
+      background: var(--warning-soft);
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      padding: 0.2rem 0.55rem;
+      border-radius: 999px;
+    }
+
+    .badge-done {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+      font-size: 0.76rem;
+      font-weight: 600;
+      color: #bbf7d0;
+      background: var(--success-soft);
+      border: 1px solid rgba(34, 197, 94, 0.45);
+      padding: 0.2rem 0.55rem;
+      border-radius: 999px;
+    }
+
+    .secret-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 0.5rem 0.7rem;
+    }
+
+    .secret-label {
+      font-size: 0.75rem;
+      color: var(--text-dim);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      font-weight: 600;
+    }
+
+    .secret-value {
+      font-family: var(--font-mono);
+      font-size: 0.86rem;
+      color: var(--text);
+      word-break: break-all;
+      flex: 1 1 auto;
+    }
+
+    .btn-mini {
+      padding: 0.28rem 0.6rem;
+      font-size: 0.78rem;
+    }
+
+    .done-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.55rem;
+      padding: 0.55rem 0.85rem;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      user-select: none;
+      align-self: flex-start;
+      font-weight: 600;
+      font-size: 0.9rem;
+    }
+
+    .done-toggle.is-checked {
+      background: var(--success-soft);
+      border-color: rgba(34, 197, 94, 0.55);
+      color: #dcfce7;
+    }
+
+    .done-toggle input[type="checkbox"] {
+      width: 1rem;
+      height: 1rem;
+      accent-color: var(--success);
+      cursor: pointer;
+    }
+
+    .kbd-hint {
+      font-size: 0.8rem;
+      color: var(--text-dim);
+      text-align: center;
+    }
+
+    /* Grid View */
+    .cards-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+      gap: 1rem;
+    }
+
+    .grid-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1.1rem;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.75rem;
+      text-align: center;
+    }
+
+    .grid-card.is-done {
+      border-color: rgba(34, 197, 94, 0.5);
+      opacity: 0.85;
+    }
+
+    .grid-card .card-meta {
+      width: 100%;
+      align-items: center;
+    }
+
+    .grid-card .card-title {
+      font-size: 1.05rem;
+    }
+
+    .grid-card .done-toggle {
+      align-self: center;
+      width: 100%;
+      justify-content: center;
+    }
+
+    .pagination {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.75rem;
+      margin-top: 1rem;
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 2.5rem 1rem;
+      color: var(--text-muted);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+    }
+
+    /* Footer */
+    .footer-note {
+      margin-top: auto;
+      padding-top: 1rem;
+      border-top: 1px solid var(--border);
+      font-size: 0.8rem;
+      color: var(--text-dim);
+      display: flex;
+      flex-direction: column;
+      gap: 0.35rem;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-title-row">
+          <h1>2FA Migrate</h1>
+          <span class="pill-offline" title="Locked down with strict Content-Security-Policy and zero persistence">
+            Zero Storage · Offline Only
+          </span>
+        </div>
+        <p class="brand-sub">Convert an unencrypted Bitwarden JSON export into scannable TOTP QR codes strictly in RAM.</p>
+      </div>
+      <button type="button" id="wipeBtn" class="btn-wipe" disabled title="Overwrite in-memory secrets, clear canvases, and reset UI">
+        Wipe &amp; Clear
+      </button>
+    </header>
+
+    <!-- Initial Upload / Dropzone Section -->
+    <section id="uploadSection" class="panel" aria-label="Import Bitwarden JSON">
+      <div class="notice-box">
+        <strong>Security reminder:</strong> Export an <em>unencrypted</em> Bitwarden JSON only on a trusted or offline machine.
+        This page makes zero network calls and writes nothing to browser storage. When finished, click <strong>Wipe &amp; Clear</strong> and securely delete the exported JSON file from disk.
+      </div>
+
+      <div id="dropzone" class="dropzone" tabindex="0" role="region" aria-label="Drop Bitwarden JSON file here">
+        <svg class="dropzone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 16V4m0 0-4 4m4-4 4 4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+        </svg>
+        <h2>Drop your Bitwarden JSON export here</h2>
+        <p>Processed strictly in memory via <code>FileReader.readAsText</code>. Encrypted exports are automatically rejected.</p>
+        <button type="button" id="chooseFileBtn" class="btn-primary">Choose .json File</button>
+        <input type="file" id="fileInput" class="sr-only" accept=".json,application/json" autocomplete="off">
+      </div>
+
+      <div id="uploadError" class="alert alert-error hidden" role="alert">
+        <h3 id="uploadErrorTitle">Cannot process export</h3>
+        <p id="uploadErrorMessage"></p>
+      </div>
+    </section>
+
+    <!-- Workspace Section (shown after valid JSON load) -->
+    <main id="workspaceSection" class="hidden" aria-label="Extracted TOTP Tokens">
+      <div class="stats-grid" aria-label="Extraction summary">
+        <div class="stat-card stat-extracted">
+          <span class="stat-label">Extracted</span>
+          <span class="stat-value" id="statExtracted">0</span>
+        </div>
+        <div class="stat-card stat-skipped">
+          <span class="stat-label">Skipped (no TOTP)</span>
+          <span class="stat-value" id="statSkipped">0</span>
+        </div>
+        <div class="stat-card stat-errors">
+          <span class="stat-label">Invalid / Errors</span>
+          <span class="stat-value" id="statErrors">0</span>
+          <button type="button" id="toggleDiagBtn" class="diagnostics-toggle hidden" aria-expanded="false">View details</button>
+        </div>
+        <div class="stat-card stat-progress">
+          <span class="stat-label">Session Progress</span>
+          <span class="stat-value" id="statProgress">0 / 0</span>
+        </div>
+      </div>
+
+      <div id="diagnosticsPanel" class="diagnostics-panel hidden">
+        <h3>Invalid or Unsupported TOTP Entries (secrets omitted)</h3>
+        <ul id="diagnosticsList" class="diagnostics-list"></ul>
+      </div>
+
+      <div class="toolbar">
+        <div class="toolbar-left">
+          <div class="search-wrap">
+            <label for="searchInput" class="sr-only">Filter by item name, issuer, or username</label>
+            <input
+              type="text"
+              id="searchInput"
+              class="search-input"
+              placeholder="Filter by name, issuer, or username..."
+              autocomplete="off"
+              autocorrect="off"
+              autocapitalize="off"
+              spellcheck="false"
+            >
+            <button type="button" id="clearSearchBtn" class="search-clear hidden" aria-label="Clear search">&times;</button>
+          </div>
+          <label for="statusFilter" class="sr-only">Filter by completion status</label>
+          <select id="statusFilter" class="filter-select" autocomplete="off">
+            <option value="all">All tokens</option>
+            <option value="pending">Not done yet</option>
+            <option value="done">Marked done</option>
+          </select>
+        </div>
+
+        <div class="segmented" role="group" aria-label="View mode">
+          <button type="button" id="viewSingleBtn" aria-pressed="true">Single Card</button>
+          <button type="button" id="viewGridBtn" aria-pressed="false">Grid View</button>
+        </div>
+      </div>
+
+      <div id="emptyState" class="empty-state hidden"></div>
+
+      <!-- Single-Card View (Default) -->
+      <section id="singleView" class="single-view" aria-label="Single card QR scanner view">
+        <div class="single-nav">
+          <button type="button" id="prevCardBtn">&larr; Previous</button>
+          <span id="singleCounter" class="single-counter">0 of 0</span>
+          <button type="button" id="nextCardBtn">Next &rarr;</button>
+        </div>
+        <div id="singleCardHost"></div>
+        <p class="kbd-hint">Tip: Use Left / Right arrow keys to step through tokens one at a time.</p>
+      </section>
+
+      <!-- Paginated Grid View -->
+      <section id="gridView" class="hidden" aria-label="Paginated QR grid view">
+        <div id="gridHost" class="cards-grid"></div>
+        <div id="gridPagination" class="pagination hidden">
+          <button type="button" id="prevPageBtn">&larr; Prev Page</button>
+          <span id="pageCounter" class="single-counter">Page 1 of 1</span>
+          <button type="button" id="nextPageBtn">Next Page &rarr;</button>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer-note">
+      <div>
+        <strong>Verify offline safety:</strong> Open browser DevTools &rarr; Network tab (or disconnect from the internet) and confirm zero network requests occur.
+        All QR rendering uses an embedded pure-JavaScript ISO/IEC 18004 encoder directly onto <code>&lt;canvas&gt;</code>.
+      </div>
+      <div>
+        <strong>After migrating:</strong> Click <strong>Wipe &amp; Clear</strong> above, close this tab, and securely delete the unencrypted Bitwarden JSON file from your drive/trash.
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    (() => {
+      'use strict';
+
+      // =========================================================================
+      // 1. PURE QR CODE ENCODER (ISO/IEC 18004, Model 2, Byte Mode, v1-v40)
+      // =========================================================================
+
+      const QR_ECL_BITS = Object.freeze({ L: 1, M: 0, Q: 3, H: 2 });
+
+      // EC codewords per block for Versions 1..40
+      const QR_EC_CODEWORDS_PER_BLOCK = Object.freeze({
+        L: [-1, 7, 10, 15, 20, 26, 18, 20, 24, 30, 18, 20, 24, 26, 30, 22, 24, 28, 30, 28, 28, 28, 28, 30, 30, 26, 28, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30],
+        M: [-1, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26, 26, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28],
+        Q: [-1, 13, 22, 18, 26, 18, 24, 18, 22, 20, 24, 28, 26, 24, 20, 30, 24, 28, 28, 26, 30, 28, 30, 30, 30, 30, 28, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30],
+        H: [-1, 17, 28, 22, 16, 22, 28, 26, 26, 24, 28, 24, 28, 22, 24, 24, 30, 28, 28, 26, 28, 30, 24, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30]
+      });
+
+      // Number of error correction blocks for Versions 1..40
+      const QR_NUM_EC_BLOCKS = Object.freeze({
+        L: [-1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 4, 4, 4, 4, 4, 6, 6, 6, 6, 7, 8, 8, 9, 9, 10, 12, 12, 12, 13, 14, 15, 16, 17, 18, 19, 19, 20, 21, 22, 24, 25],
+        M: [-1, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16, 17, 17, 18, 20, 21, 23, 25, 26, 28, 29, 31, 33, 35, 37, 38, 40, 43, 45, 47, 49],
+        Q: [-1, 1, 1, 2, 2, 4, 4, 6, 6, 8, 8, 8, 10, 12, 16, 12, 17, 16, 18, 21, 20, 23, 23, 25, 27, 29, 34, 34, 35, 38, 40, 43, 45, 48, 51, 53, 56, 59, 62, 65, 68],
+        H: [-1, 1, 1, 2, 4, 4, 4, 5, 6, 8, 8, 11, 11, 16, 16, 18, 16, 19, 21, 25, 25, 25, 34, 30, 32, 35, 37, 40, 42, 45, 48, 51, 54, 57, 60, 63, 66, 70, 74, 77, 81]
+      });
+
+      function qrGetAlignmentPositions(version) {
+        if (version === 1) return [];
+        const numAlign = Math.floor(version / 7) + 2;
+        const step = version === 32
+          ? 26
+          : Math.ceil((version * 4 + 4) / (numAlign * 2 - 2)) * 2;
+        const result = [6];
+        for (let pos = version * 4 + 10; result.length < numAlign; pos -= step) {
+          result.splice(1, 0, pos);
+        }
+        return result;
+      }
+
+      function qrGetNumRawDataModules(version) {
+        let result = (16 * version + 128) * version + 64;
+        if (version >= 2) {
+          const numAlign = Math.floor(version / 7) + 2;
+          result -= (25 * numAlign - 10) * numAlign - 55;
+          if (version >= 7) {
+            result -= 36;
+          }
+        }
+        return result;
+      }
+
+      function qrGetNumDataCodewords(version, ecl) {
+        return Math.floor(qrGetNumRawDataModules(version) / 8) -
+          QR_EC_CODEWORDS_PER_BLOCK[ecl][version] * QR_NUM_EC_BLOCKS[ecl][version];
+      }
+
+      function qrGfMultiply(x, y) {
+        let z = 0;
+        for (let i = 7; i >= 0; i--) {
+          z = (z << 1) ^ ((z >>> 7) * 0x11d);
+          z ^= ((y >>> i) & 1) * x;
+        }
+        return z;
+      }
+
+      function qrComputeDivisor(degree) {
+        const result = new Uint8Array(degree);
+        result[degree - 1] = 1;
+        let root = 1;
+        for (let i = 0; i < degree; i++) {
+          for (let j = 0; j < degree; j++) {
+            result[j] = qrGfMultiply(result[j], root);
+            if (j + 1 < degree) {
+              result[j] ^= result[j + 1];
+            }
+          }
+          root = qrGfMultiply(root, 0x02);
+        }
+        return result;
+      }
+
+      function qrComputeRemainder(data, divisor) {
+        const degree = divisor.length;
+        const result = new Uint8Array(degree);
+        for (let i = 0; i < data.length; i++) {
+          const factor = data[i] ^ result[0];
+          result.copyWithin(0, 1);
+          result[degree - 1] = 0;
+          for (let j = 0; j < degree; j++) {
+            result[j] ^= qrGfMultiply(divisor[j], factor);
+          }
+        }
+        return result;
+      }
+
+      function qrAppendBits(bitArray, val, len) {
+        for (let i = len - 1; i >= 0; i--) {
+          bitArray.push((val >>> i) & 1);
+        }
+      }
+
+      function encodeQrMatrix(text, ecLevel = 'Q') {
+        const ecl = QR_ECL_BITS[ecLevel] !== undefined ? ecLevel : 'Q';
+        const utf8Bytes = new TextEncoder().encode(text);
+
+        // Select smallest version 1..40 that fits UTF-8 bytes in Byte mode
+        let version = -1;
+        for (let v = 1; v <= 40; v++) {
+          const countBits = v <= 9 ? 8 : 16;
+          const totalDataBits = qrGetNumDataCodewords(v, ecl) * 8;
+          const neededBits = 4 + countBits + utf8Bytes.length * 8;
+          if (neededBits <= totalDataBits) {
+            version = v;
+            break;
+          }
+        }
+        if (version === -1) {
+          throw new Error('Payload exceeds maximum QR code capacity');
+        }
+
+        // Build data bit stream
+        const dataCapacityBytes = qrGetNumDataCodewords(version, ecl);
+        const dataCapacityBits = dataCapacityBytes * 8;
+        const bits = [];
+        qrAppendBits(bits, 0b0100, 4); // Byte mode
+        qrAppendBits(bits, utf8Bytes.length, version <= 9 ? 8 : 16);
+        for (let i = 0; i < utf8Bytes.length; i++) {
+          qrAppendBits(bits, utf8Bytes[i], 8);
+        }
+
+        // Terminator + byte boundary padding + 0xEC/0x11 pad codewords
+        const terminatorLen = Math.min(4, dataCapacityBits - bits.length);
+        qrAppendBits(bits, 0, terminatorLen);
+        while (bits.length % 8 !== 0) {
+          bits.push(0);
+        }
+        let padByte = 0xec;
+        while (bits.length < dataCapacityBits) {
+          qrAppendBits(bits, padByte, 8);
+          padByte = padByte === 0xec ? 0x11 : 0xec;
+        }
+
+        const dataCodewords = new Uint8Array(dataCapacityBytes);
+        for (let i = 0; i < bits.length; i++) {
+          dataCodewords[i >>> 3] |= bits[i] << (7 - (i & 7));
+        }
+
+        // Split into blocks and compute Reed-Solomon EC codewords
+        const numBlocks = QR_NUM_EC_BLOCKS[ecl][version];
+        const blockEccLen = QR_EC_CODEWORDS_PER_BLOCK[ecl][version];
+        const rawCodewords = Math.floor(qrGetNumRawDataModules(version) / 8);
+        const numShortBlocks = numBlocks - (rawCodewords % numBlocks);
+        const shortBlockLen = Math.floor(rawCodewords / numBlocks);
+        const rsDivisor = qrComputeDivisor(blockEccLen);
+
+        const blocks = [];
+        let offset = 0;
+        for (let i = 0; i < numBlocks; i++) {
+          const datLen = shortBlockLen - blockEccLen + (i < numShortBlocks ? 0 : 1);
+          const dat = dataCodewords.subarray(offset, offset + datLen);
+          offset += datLen;
+          const ecc = qrComputeRemainder(dat, rsDivisor);
+          blocks.push({ dat, ecc });
+        }
+
+        // Interleave data codewords, then EC codewords
+        const allCodewords = new Uint8Array(rawCodewords);
+        let cwIdx = 0;
+        const maxDatLen = shortBlockLen - blockEccLen + 1;
+        for (let i = 0; i < maxDatLen; i++) {
+          for (let b = 0; b < blocks.length; b++) {
+            if (i < blocks[b].dat.length) {
+              allCodewords[cwIdx++] = blocks[b].dat[i];
+            }
+          }
+        }
+        for (let i = 0; i < blockEccLen; i++) {
+          for (let b = 0; b < blocks.length; b++) {
+            allCodewords[cwIdx++] = blocks[b].ecc[i];
+          }
+        }
+
+        // Initialize matrix and function-module mask
+        const size = version * 4 + 17;
+        const modules = Array.from({ length: size }, () => new Uint8Array(size));
+        const isFunction = Array.from({ length: size }, () => new Uint8Array(size));
+
+        function setFunctionModule(r, c, isDark) {
+          modules[r][c] = isDark ? 1 : 0;
+          isFunction[r][c] = 1;
+        }
+
+        function drawFinderPattern(topRow, leftCol) {
+          for (let dr = -1; dr <= 7; dr++) {
+            for (let dc = -1; dc <= 7; dc++) {
+              const r = topRow + dr;
+              const c = leftCol + dc;
+              if (r < 0 || r >= size || c < 0 || c >= size) continue;
+              const dist = Math.max(Math.abs(dr - 3), Math.abs(dc - 3));
+              setFunctionModule(r, c, dist !== 2 && dist !== 4);
+            }
+          }
+        }
+
+        function drawAlignmentPattern(centerRow, centerCol) {
+          for (let dr = -2; dr <= 2; dr++) {
+            for (let dc = -2; dc <= 2; dc++) {
+              const dist = Math.max(Math.abs(dr), Math.abs(dc));
+              setFunctionModule(centerRow + dr, centerCol + dc, dist !== 1);
+            }
+          }
+        }
+
+        function drawFormatBits(maskIdx) {
+          const data = (QR_ECL_BITS[ecl] << 3) | maskIdx;
+          let rem = data;
+          for (let i = 0; i < 10; i++) {
+            rem = (rem << 1) ^ ((rem >>> 9) * 0x537);
+          }
+          const formatBits = ((data << 10) | rem) ^ 0x5412;
+
+          // Copy 1: LSB (bit 0) at (row=0, col=8) -> MSB (bit 14) at (row=8, col=0)
+          for (let i = 0; i <= 5; i++) {
+            setFunctionModule(i, 8, ((formatBits >>> i) & 1) !== 0);
+          }
+          setFunctionModule(7, 8, ((formatBits >>> 6) & 1) !== 0);
+          setFunctionModule(8, 8, ((formatBits >>> 7) & 1) !== 0);
+          setFunctionModule(8, 7, ((formatBits >>> 8) & 1) !== 0);
+          for (let i = 9; i < 15; i++) {
+            setFunctionModule(8, 14 - i, ((formatBits >>> i) & 1) !== 0);
+          }
+
+          // Copy 2: LSB (bit 0..7) at (row=8, col=size-1..size-8), MSB (bit 8..14) at (row=size-7..size-1, col=8)
+          for (let i = 0; i < 8; i++) {
+            setFunctionModule(8, size - 1 - i, ((formatBits >>> i) & 1) !== 0);
+          }
+          for (let i = 8; i < 15; i++) {
+            setFunctionModule(size - 15 + i, 8, ((formatBits >>> i) & 1) !== 0);
+          }
+          setFunctionModule(size - 8, 8, true); // Fixed dark module
+        }
+
+        function drawVersionBits() {
+          if (version < 7) return;
+          let rem = version;
+          for (let i = 0; i < 12; i++) {
+            rem = (rem << 1) ^ ((rem >>> 11) * 0x1f25);
+          }
+          const bitsVal = (version << 12) | rem;
+          for (let i = 0; i < 18; i++) {
+            const bit = ((bitsVal >>> i) & 1) !== 0;
+            const a = size - 11 + (i % 3);
+            const b = Math.floor(i / 3);
+            setFunctionModule(a, b, bit);
+            setFunctionModule(b, a, bit);
+          }
+        }
+
+        // Draw timing patterns
+        for (let i = 0; i < size; i++) {
+          setFunctionModule(6, i, i % 2 === 0);
+          setFunctionModule(i, 6, i % 2 === 0);
+        }
+
+        // Draw finder patterns
+        drawFinderPattern(0, 0);
+        drawFinderPattern(0, size - 7);
+        drawFinderPattern(size - 7, 0);
+
+        // Draw alignment patterns
+        const alignPos = qrGetAlignmentPositions(version);
+        for (let i = 0; i < alignPos.length; i++) {
+          for (let j = 0; j < alignPos.length; j++) {
+            const isCorner =
+              (i === 0 && j === 0) ||
+              (i === 0 && j === alignPos.length - 1) ||
+              (i === alignPos.length - 1 && j === 0);
+            if (!isCorner) {
+              drawAlignmentPattern(alignPos[i], alignPos[j]);
+            }
+          }
+        }
+
+        // Reserve format and version info modules before placing data codewords
+        drawFormatBits(0);
+        drawVersionBits();
+
+        // Place data and EC codewords in zig-zag order
+        let bitIndex = 0;
+        const totalBitCount = allCodewords.length * 8;
+        for (let right = size - 1; right >= 1; right -= 2) {
+          if (right === 6) right = 5;
+          for (let vert = 0; vert < size; vert++) {
+            for (let j = 0; j < 2; j++) {
+              const col = right - j;
+              const upward = ((right + 1) & 2) === 0;
+              const row = upward ? size - 1 - vert : vert;
+              if (!isFunction[row][col] && bitIndex < totalBitCount) {
+                const bit = ((allCodewords[bitIndex >>> 3] >>> (7 - (bitIndex & 7))) & 1) !== 0;
+                modules[row][col] = bit ? 1 : 0;
+                bitIndex++;
+              }
+            }
+          }
+        }
+
+        function applyMask(maskIdx) {
+          for (let r = 0; r < size; r++) {
+            for (let c = 0; c < size; c++) {
+              if (isFunction[r][c]) continue;
+              let invert = false;
+              switch (maskIdx) {
+                case 0: invert = (r + c) % 2 === 0; break;
+                case 1: invert = r % 2 === 0; break;
+                case 2: invert = c % 3 === 0; break;
+                case 3: invert = (r + c) % 3 === 0; break;
+                case 4: invert = (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0; break;
+                case 5: invert = ((r * c) % 2) + ((r * c) % 3) === 0; break;
+                case 6: invert = (((r * c) % 2) + ((r * c) % 3)) % 2 === 0; break;
+                case 7: invert = (((r + c) % 2) + ((r * c) % 3)) % 2 === 0; break;
+              }
+              if (invert) {
+                modules[r][c] ^= 1;
+              }
+            }
+          }
+        }
+
+        function computePenalty() {
+          let penalty = 0;
+
+          // N1: 5+ consecutive same-color modules in rows and columns
+          for (let r = 0; r < size; r++) {
+            let runColor = -1;
+            let runLen = 0;
+            for (let c = 0; c < size; c++) {
+              const color = modules[r][c];
+              if (color === runColor) {
+                runLen++;
+                if (runLen === 5) penalty += 3;
+                else if (runLen > 5) penalty += 1;
+              } else {
+                runColor = color;
+                runLen = 1;
+              }
+            }
+          }
+          for (let c = 0; c < size; c++) {
+            let runColor = -1;
+            let runLen = 0;
+            for (let r = 0; r < size; r++) {
+              const color = modules[r][c];
+              if (color === runColor) {
+                runLen++;
+                if (runLen === 5) penalty += 3;
+                else if (runLen > 5) penalty += 1;
+              } else {
+                runColor = color;
+                runLen = 1;
+              }
+            }
+          }
+
+          // N2: 2x2 same-color blocks
+          for (let r = 0; r < size - 1; r++) {
+            for (let c = 0; c < size - 1; c++) {
+              const color = modules[r][c];
+              if (color === modules[r][c + 1] && color === modules[r + 1][c] && color === modules[r + 1][c + 1]) {
+                penalty += 3;
+              }
+            }
+          }
+
+          // N3: 1:1:3:1:1 finder-like pattern with 4 light modules on either side
+          const countFinderPatternInLine = (getBit) => {
+            let hits = 0;
+            let bits7 = 0;
+            for (let i = 0; i < size; i++) {
+              // Check 11-bit window using rolling history
+              bits7 = ((bits7 << 1) | getBit(i)) & 0x7ff;
+              if (i >= 10 && (bits7 === 0b10111010000 || bits7 === 0b00001011101)) {
+                hits++;
+              }
+            }
+            return hits * 40;
+          };
+          for (let r = 0; r < size; r++) {
+            penalty += countFinderPatternInLine((c) => modules[r][c]);
+          }
+          for (let c = 0; c < size; c++) {
+            penalty += countFinderPatternInLine((r) => modules[r][c]);
+          }
+
+          // N4: Dark module balance around 50%
+          let dark = 0;
+          for (let r = 0; r < size; r++) {
+            for (let c = 0; c < size; c++) {
+              dark += modules[r][c];
+            }
+          }
+          const total = size * size;
+          const k = Math.floor(Math.abs(dark * 20 - total * 10) / total);
+          penalty += k * 10;
+
+          return penalty;
+        }
+
+        // Evaluate masks 0..7 and select the lowest penalty mask
+        let bestMask = 0;
+        let minPenalty = Infinity;
+        for (let m = 0; m < 8; m++) {
+          applyMask(m);
+          drawFormatBits(m);
+          const p = computePenalty();
+          if (p < minPenalty) {
+            minPenalty = p;
+            bestMask = m;
+          }
+          applyMask(m); // Unmask before next trial
+        }
+
+        applyMask(bestMask);
+        drawFormatBits(bestMask);
+
+        return { size, version, ecLevel: ecl, modules };
+      }
+
+      /**
+       * Renders a QR code for `text` directly onto a <canvas> with crisp integer
+       * module scaling and a generous white quiet zone for reliable camera scanning.
+       */
+      function renderQrToCanvas(canvas, text, options = {}) {
+        const targetPx = options.targetPx || 260;
+        const quietModules = options.quietModules !== undefined ? options.quietModules : 4;
+        const ecLevel = options.ecLevel || 'Q';
+
+        const qr = encodeQrMatrix(text, ecLevel);
+        const totalModules = qr.size + quietModules * 2;
+        const modulePx = Math.max(2, Math.floor(targetPx / totalModules));
+        const canvasPx = totalModules * modulePx;
+
+        canvas.width = canvasPx;
+        canvas.height = canvasPx;
+
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+
+        ctx.imageSmoothingEnabled = false;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvasPx, canvasPx);
+
+        ctx.fillStyle = '#000000';
+        for (let r = 0; r < qr.size; r++) {
+          const y = (r + quietModules) * modulePx;
+          for (let c = 0; c < qr.size; c++) {
+            if (qr.modules[r][c]) {
+              ctx.fillRect((c + quietModules) * modulePx, y, modulePx, modulePx);
+            }
+          }
+        }
+      }
+
+      // =========================================================================
+      // 2. BITWARDEN EXPORT PARSER & TOTP NORMALIZATION (Pure Functions)
+      // =========================================================================
+
+      const BITWARDEN_CIPHER_RE = /^[0-6]\.[A-Za-z0-9+/=]+\|[A-Za-z0-9+/=]+(?:\|[A-Za-z0-9+/=]+)?$/;
+      const VALID_ALGORITHMS = new Set(['SHA1', 'SHA256', 'SHA512', 'MD5']);
+
+      function isBitwardenCipherString(value) {
+        return typeof value === 'string' && BITWARDEN_CIPHER_RE.test(value.trim());
+      }
+
+      function safeDecodeURIComponent(str) {
+        try {
+          return decodeURIComponent(str);
+        } catch {
+          return null;
+        }
+      }
+
+      function normalizeBase32Secret(raw) {
+        if (typeof raw !== 'string') {
+          return { ok: false, reason: 'TOTP secret is not a string' };
+        }
+        const cleaned = raw.replace(/[\s-]+/g, '').toUpperCase();
+        if (!cleaned) {
+          return { ok: false, reason: 'TOTP secret is empty' };
+        }
+        if (!/^[A-Z2-7]+=*$/.test(cleaned)) {
+          return { ok: false, reason: 'Secret contains invalid non-Base32 characters' };
+        }
+        const unpadded = cleaned.replace(/=+$/, '');
+        if (!unpadded) {
+          return { ok: false, reason: 'Secret contains no Base32 data characters' };
+        }
+        return { ok: true, secret: cleaned };
+      }
+
+      function parseOtpAuthTotpUri(rawUri) {
+        const trimmed = rawUri.trim();
+        if (!/^otpauth:\/\//i.test(trimmed)) {
+          return { ok: false, reason: 'URI does not use otpauth:// scheme' };
+        }
+
+        const withoutScheme = trimmed.slice('otpauth://'.length);
+        const queryIdx = withoutScheme.indexOf('?');
+        const hashIdx = withoutScheme.indexOf('#');
+        const endOfPath = queryIdx >= 0 ? queryIdx : (hashIdx >= 0 ? hashIdx : withoutScheme.length);
+
+        const typeAndLabel = withoutScheme.slice(0, endOfPath);
+        const slashIdx = typeAndLabel.indexOf('/');
+        const otpType = (slashIdx >= 0 ? typeAndLabel.slice(0, slashIdx) : typeAndLabel).toLowerCase();
+
+        if (otpType === 'hotp') {
+          return { ok: false, reason: 'HOTP URIs are not supported (only TOTP)' };
+        }
+        if (otpType !== 'totp') {
+          return { ok: false, reason: 'Unsupported otpauth type (expected totp)' };
+        }
+
+        const rawLabelPart = slashIdx >= 0 ? typeAndLabel.slice(slashIdx + 1) : '';
+        const decodedLabel = safeDecodeURIComponent(rawLabelPart);
+        if (decodedLabel === null) {
+          return { ok: false, reason: 'Malformed percent-encoding in otpauth label' };
+        }
+
+        if (queryIdx < 0) {
+          return { ok: false, reason: 'otpauth URI is missing query parameters' };
+        }
+
+        const rawQuery = hashIdx >= 0
+          ? withoutScheme.slice(queryIdx + 1, hashIdx)
+          : withoutScheme.slice(queryIdx + 1);
+
+        const params = Object.create(null);
+        const pairs = rawQuery.split('&');
+        for (let i = 0; i < pairs.length; i++) {
+          const part = pairs[i];
+          if (!part) continue;
+          const eqIdx = part.indexOf('=');
+          const rawKey = eqIdx >= 0 ? part.slice(0, eqIdx) : part;
+          const rawVal = eqIdx >= 0 ? part.slice(eqIdx + 1) : '';
+          const key = safeDecodeURIComponent(rawKey.replace(/\+/g, ' '));
+          const val = safeDecodeURIComponent(rawVal.replace(/\+/g, ' '));
+          if (key === null || val === null) {
+            return { ok: false, reason: 'Malformed percent-encoding in otpauth query' };
+          }
+          params[key.toLowerCase()] = val;
+        }
+
+        if (!params.secret) {
+          return { ok: false, reason: 'otpauth URI is missing required secret parameter' };
+        }
+
+        const secretCheck = normalizeBase32Secret(params.secret);
+        if (!secretCheck.ok) {
+          return { ok: false, reason: secretCheck.reason };
+        }
+
+        let algorithm = 'SHA1';
+        let hasExplicitAlgorithm = false;
+        if (params.algorithm !== undefined && params.algorithm.trim() !== '') {
+          algorithm = params.algorithm.trim().toUpperCase();
+          if (!VALID_ALGORITHMS.has(algorithm)) {
+            return { ok: false, reason: 'Unsupported TOTP algorithm in URI' };
+          }
+          hasExplicitAlgorithm = true;
+        }
+
+        let digits = 6;
+        let hasExplicitDigits = false;
+        if (params.digits !== undefined && params.digits.trim() !== '') {
+          const dStr = params.digits.trim();
+          if (!/^\d+$/.test(dStr)) {
+            return { ok: false, reason: 'Invalid digits parameter in URI' };
+          }
+          digits = parseInt(dStr, 10);
+          if (digits < 4 || digits > 10) {
+            return { ok: false, reason: 'Out-of-range digits parameter in URI' };
+          }
+          hasExplicitDigits = true;
+        }
+
+        let period = 30;
+        let hasExplicitPeriod = false;
+        if (params.period !== undefined && params.period.trim() !== '') {
+          const pStr = params.period.trim();
+          if (!/^\d+$/.test(pStr)) {
+            return { ok: false, reason: 'Invalid period parameter in URI' };
+          }
+          period = parseInt(pStr, 10);
+          if (period < 1 || period > 3600) {
+            return { ok: false, reason: 'Out-of-range period parameter in URI' };
+          }
+          hasExplicitPeriod = true;
+        }
+
+        const issuer = typeof params.issuer === 'string' ? params.issuer.trim() : '';
+
+        return {
+          ok: true,
+          label: decodedLabel.trim(),
+          secret: secretCheck.secret,
+          issuer,
+          algorithm,
+          digits,
+          period,
+          hasExplicitAlgorithm,
+          hasExplicitDigits,
+          hasExplicitPeriod
+        };
+      }
+
+      function computeParameterWarnings(algorithm, digits, period) {
+        const warnings = [];
+        if (algorithm !== 'SHA1') warnings.push('Algorithm: ' + algorithm);
+        if (digits !== 6) warnings.push('Digits: ' + digits);
+        if (period !== 30) warnings.push('Period: ' + period + 's');
+        return warnings;
+      }
+
+      /**
+       * Normalizes a single Bitwarden vault item into a TOTP QR entry.
+       * Never mutates the input item or logs sensitive material.
+       */
+      function normalizeTotpEntry(item, index) {
+        if (!item || typeof item !== 'object') {
+          return {
+            status: 'invalid',
+            diagnostic: { index, itemName: 'Unknown item', reason: 'Item entry is not an object' }
+          };
+        }
+
+        const itemName = typeof item.name === 'string' ? item.name.trim() : '';
+        const login = item.login;
+
+        if (!login || typeof login !== 'object') {
+          return { status: 'skipped' };
+        }
+
+        if (login.totp === null || login.totp === undefined || login.totp === '') {
+          return { status: 'skipped' };
+        }
+
+        if (typeof login.totp !== 'string') {
+          return {
+            status: 'invalid',
+            diagnostic: { index, itemName: itemName || '(Unnamed)', reason: 'login.totp is not a string' }
+          };
+        }
+
+        const rawTotp = login.totp.trim();
+        if (!rawTotp) {
+          return { status: 'skipped' };
+        }
+
+        const itemUsername = typeof login.username === 'string' ? login.username.trim() : '';
+
+        // Format A: Already an otpauth:// URI
+        if (/^otpauth:\/\//i.test(rawTotp)) {
+          const parsed = parseOtpAuthTotpUri(rawTotp);
+          if (!parsed.ok) {
+            return {
+              status: 'invalid',
+              diagnostic: { index, itemName: itemName || '(Unnamed)', reason: parsed.reason }
+            };
+          }
+
+          let derivedIssuer = parsed.issuer;
+          let derivedAccount = itemUsername;
+          if (parsed.label) {
+            const colonIdx = parsed.label.indexOf(':');
+            if (colonIdx > 0) {
+              if (!derivedIssuer) derivedIssuer = parsed.label.slice(0, colonIdx).trim();
+              if (!derivedAccount) derivedAccount = parsed.label.slice(colonIdx + 1).trim();
+            } else if (!derivedAccount) {
+              derivedAccount = parsed.label;
+            }
+          }
+
+          const finalLabel = parsed.label || (
+            (derivedIssuer || itemName) && derivedAccount
+              ? (derivedIssuer || itemName) + ':' + derivedAccount
+              : (derivedIssuer || itemName || derivedAccount || 'Account')
+          );
+
+          const queryParts = ['secret=' + parsed.secret];
+          if (parsed.issuer) {
+            queryParts.push('issuer=' + encodeURIComponent(parsed.issuer));
+          }
+          if (parsed.hasExplicitAlgorithm || parsed.algorithm !== 'SHA1') {
+            queryParts.push('algorithm=' + encodeURIComponent(parsed.algorithm));
+          }
+          if (parsed.hasExplicitDigits || parsed.digits !== 6) {
+            queryParts.push('digits=' + parsed.digits);
+          }
+          if (parsed.hasExplicitPeriod || parsed.period !== 30) {
+            queryParts.push('period=' + parsed.period);
+          }
+
+          const otpauthUri = 'otpauth://totp/' + encodeURIComponent(finalLabel) + '?' + queryParts.join('&');
+          const warnings = computeParameterWarnings(parsed.algorithm, parsed.digits, parsed.period);
+
+          return {
+            status: 'extracted',
+            entry: {
+              id: 'item-' + index,
+              name: itemName || derivedIssuer || derivedAccount || 'Account',
+              issuer: derivedIssuer || itemName || '',
+              username: derivedAccount || itemUsername || '',
+              secret: parsed.secret,
+              algorithm: parsed.algorithm,
+              digits: parsed.digits,
+              period: parsed.period,
+              warnings,
+              otpauthUri,
+              done: false,
+              revealed: false
+            }
+          };
+        }
+
+        // Reject Steam proprietary URI explicitly
+        if (/^steam:\/\//i.test(rawTotp)) {
+          return {
+            status: 'invalid',
+            diagnostic: { index, itemName: itemName || '(Unnamed)', reason: 'Steam Guard URI is not standard TOTP' }
+          };
+        }
+
+        // Format B: Raw Base32 secret
+        const secretCheck = normalizeBase32Secret(rawTotp);
+        if (!secretCheck.ok) {
+          return {
+            status: 'invalid',
+            diagnostic: { index, itemName: itemName || '(Unnamed)', reason: secretCheck.reason }
+          };
+        }
+
+        const itemIssuer = typeof item.issuer === 'string' && item.issuer.trim()
+          ? item.issuer.trim()
+          : itemName;
+
+        let label;
+        if (itemIssuer && itemUsername) {
+          label = itemIssuer + ':' + itemUsername;
+        } else if (itemName && itemUsername) {
+          label = itemName + ':' + itemUsername;
+        } else if (itemName) {
+          label = itemName;
+        } else if (itemUsername) {
+          label = itemUsername;
+        } else {
+          label = 'Account';
+        }
+
+        const queryParts = ['secret=' + secretCheck.secret];
+        if (itemIssuer) {
+          queryParts.push('issuer=' + encodeURIComponent(itemIssuer));
+        }
+
+        const otpauthUri = 'otpauth://totp/' + encodeURIComponent(label) + '?' + queryParts.join('&');
+
+        return {
+          status: 'extracted',
+          entry: {
+            id: 'item-' + index,
+            name: itemName || itemIssuer || itemUsername || 'Account',
+            issuer: itemIssuer || '',
+            username: itemUsername || '',
+            secret: secretCheck.secret,
+            algorithm: 'SHA1',
+            digits: 6,
+            period: 30,
+            warnings: [],
+            otpauthUri,
+            done: false,
+            revealed: false
+          }
+        };
+      }
+
+      /**
+       * Parses an unencrypted Bitwarden JSON export string strictly in memory.
+       * Rejects encrypted exports up front before extracting any items.
+       */
+      function parseBitwardenExport(jsonText) {
+        if (typeof jsonText !== 'string' || !jsonText.trim()) {
+          return {
+            ok: false,
+            isEncrypted: false,
+            error: 'The selected file is empty.'
+          };
+        }
+
+        let data;
+        try {
+          data = JSON.parse(jsonText);
+        } catch {
+          return {
+            ok: false,
+            isEncrypted: false,
+            error: 'Invalid JSON syntax. Please select a valid Bitwarden JSON export.'
+          };
+        }
+
+        if (!data || typeof data !== 'object' || Array.isArray(data)) {
+          return {
+            ok: false,
+            isEncrypted: false,
+            error: 'Unexpected JSON structure. Expected a Bitwarden vault export object.'
+          };
+        }
+
+        // Reject encrypted exports up front
+        if (
+          data.encrypted === true ||
+          typeof data.encKeyValidation_DO_NOT_EDIT === 'string' ||
+          isBitwardenCipherString(data.data)
+        ) {
+          return {
+            ok: false,
+            isEncrypted: true,
+            error: 'This Bitwarden export is encrypted. Please export an unencrypted (.json) vault from Bitwarden in a secure, isolated environment, import your codes, and securely delete the JSON file afterward.'
+          };
+        }
+
+        if (!Array.isArray(data.items)) {
+          return {
+            ok: false,
+            isEncrypted: false,
+            error: 'Missing items[] array. Ensure this is a standard Bitwarden vault JSON export.'
+          };
+        }
+
+        // Scan for encrypted cipher strings inside items
+        for (let i = 0; i < data.items.length; i++) {
+          const item = data.items[i];
+          if (!item || typeof item !== 'object') continue;
+          if (
+            typeof item.cipherString === 'string' ||
+            isBitwardenCipherString(item.name) ||
+            (item.login && (
+              isBitwardenCipherString(item.login.totp) ||
+              isBitwardenCipherString(item.login.username) ||
+              isBitwardenCipherString(item.login.password)
+            ))
+          ) {
+            return {
+              ok: false,
+              isEncrypted: true,
+              error: 'Encrypted cipher strings detected inside items[]. Please re-export as an unencrypted Bitwarden JSON in a secure/isolated environment.'
+            };
+          }
+        }
+
+        const entries = [];
+        const diagnostics = [];
+        let skippedNoTotp = 0;
+
+        for (let i = 0; i < data.items.length; i++) {
+          const result = normalizeTotpEntry(data.items[i], i);
+          if (result.status === 'extracted') {
+            entries.push(result.entry);
+          } else if (result.status === 'skipped') {
+            skippedNoTotp++;
+          } else {
+            diagnostics.push(result.diagnostic);
+          }
+        }
+
+        return {
+          ok: true,
+          isEncrypted: false,
+          entries,
+          diagnostics,
+          stats: {
+            totalItems: data.items.length,
+            extracted: entries.length,
+            skippedNoTotp,
+            invalidErrors: diagnostics.length
+          }
+        };
+      }
+
+      // =========================================================================
+      // 3. PHASE 2 EXTENSION BOUNDARY (Google Authenticator Batch Export Hook)
+      // =========================================================================
+
+      /**
+       * Clean module boundary for optional Phase 2 support of Google Authenticator
+       * batch transfer URIs (`otpauth-migration://offline?data=...`).
+       * Implementing this only requires protobuf-encoding `entries[]` here and
+       * passing the resulting URI to `renderQrToCanvas(canvas, uri)`.
+       */
+      const BatchMigrationExtension = Object.freeze({
+        schemePrefix: 'otpauth-migration://offline?data=',
+        implemented: false,
+        encodeBatchToMigrationUris(/* entries, maxPerQr = 10 */) {
+          throw new Error('BatchMigrationExtension is reserved for Phase 2.');
+        }
+      });
+
+      // =========================================================================
+      // 4. IN-MEMORY STATE & EXPLICIT MEMORY WIPE
+      // =========================================================================
+
+      const GRID_PAGE_SIZE = 6;
+
+      const state = {
+        entries: [],
+        diagnostics: [],
+        stats: {
+          totalItems: 0,
+          extracted: 0,
+          skippedNoTotp: 0,
+          invalidErrors: 0
+        },
+        viewMode: 'single', // 'single' | 'grid'
+        searchQuery: '',
+        statusFilter: 'all', // 'all' | 'pending' | 'done'
+        singleIndex: 0,
+        gridPage: 0,
+        objectUrls: []
+      };
+
+      const dom = {
+        wipeBtn: document.getElementById('wipeBtn'),
+        uploadSection: document.getElementById('uploadSection'),
+        dropzone: document.getElementById('dropzone'),
+        chooseFileBtn: document.getElementById('chooseFileBtn'),
+        fileInput: document.getElementById('fileInput'),
+        uploadError: document.getElementById('uploadError'),
+        uploadErrorTitle: document.getElementById('uploadErrorTitle'),
+        uploadErrorMessage: document.getElementById('uploadErrorMessage'),
+        workspaceSection: document.getElementById('workspaceSection'),
+        statExtracted: document.getElementById('statExtracted'),
+        statSkipped: document.getElementById('statSkipped'),
+        statErrors: document.getElementById('statErrors'),
+        statProgress: document.getElementById('statProgress'),
+        toggleDiagBtn: document.getElementById('toggleDiagBtn'),
+        diagnosticsPanel: document.getElementById('diagnosticsPanel'),
+        diagnosticsList: document.getElementById('diagnosticsList'),
+        searchInput: document.getElementById('searchInput'),
+        clearSearchBtn: document.getElementById('clearSearchBtn'),
+        statusFilter: document.getElementById('statusFilter'),
+        viewSingleBtn: document.getElementById('viewSingleBtn'),
+        viewGridBtn: document.getElementById('viewGridBtn'),
+        emptyState: document.getElementById('emptyState'),
+        singleView: document.getElementById('singleView'),
+        prevCardBtn: document.getElementById('prevCardBtn'),
+        nextCardBtn: document.getElementById('nextCardBtn'),
+        singleCounter: document.getElementById('singleCounter'),
+        singleCardHost: document.getElementById('singleCardHost'),
+        gridView: document.getElementById('gridView'),
+        gridHost: document.getElementById('gridHost'),
+        gridPagination: document.getElementById('gridPagination'),
+        prevPageBtn: document.getElementById('prevPageBtn'),
+        nextPageBtn: document.getElementById('nextPageBtn'),
+        pageCounter: document.getElementById('pageCounter')
+      };
+
+      function clearAllCanvases() {
+        const canvases = document.querySelectorAll('canvas');
+        for (let i = 0; i < canvases.length; i++) {
+          const canvas = canvases[i];
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+          }
+          canvas.width = 0;
+          canvas.height = 0;
+        }
+      }
+
+      /**
+       * Overwrites in-memory secrets/arrays, wipes all canvases and DOM nodes,
+       * revokes any object URLs, and resets all inputs back to the clean initial state.
+       */
+      function wipeAllState() {
+        for (let i = 0; i < state.entries.length; i++) {
+          const entry = state.entries[i];
+          if (entry) {
+            entry.secret = '';
+            entry.otpauthUri = '';
+            entry.name = '';
+            entry.issuer = '';
+            entry.username = '';
+            entry.warnings.length = 0;
+            entry.done = false;
+            entry.revealed = false;
+            state.entries[i] = null;
+          }
+        }
+        state.entries.length = 0;
+
+        for (let i = 0; i < state.diagnostics.length; i++) {
+          state.diagnostics[i] = null;
+        }
+        state.diagnostics.length = 0;
+
+        for (let i = 0; i < state.objectUrls.length; i++) {
+          try {
+            URL.revokeObjectURL(state.objectUrls[i]);
+          } catch {
+            // Ignore revocation errors
+          }
+        }
+        state.objectUrls.length = 0;
+
+        state.stats.totalItems = 0;
+        state.stats.extracted = 0;
+        state.stats.skippedNoTotp = 0;
+        state.stats.invalidErrors = 0;
+        state.searchQuery = '';
+        state.statusFilter = 'all';
+        state.singleIndex = 0;
+        state.gridPage = 0;
+        state.viewMode = 'single';
+
+        clearAllCanvases();
+        dom.singleCardHost.replaceChildren();
+        dom.gridHost.replaceChildren();
+        dom.diagnosticsList.replaceChildren();
+
+        dom.fileInput.value = '';
+        dom.searchInput.value = '';
+        dom.statusFilter.value = 'all';
+        dom.clearSearchBtn.classList.add('hidden');
+        dom.diagnosticsPanel.classList.add('hidden');
+        dom.toggleDiagBtn.classList.add('hidden');
+        dom.toggleDiagBtn.setAttribute('aria-expanded', 'false');
+        dom.uploadError.classList.add('hidden');
+        dom.uploadErrorMessage.textContent = '';
+
+        dom.statExtracted.textContent = '0';
+        dom.statSkipped.textContent = '0';
+        dom.statErrors.textContent = '0';
+        dom.statProgress.textContent = '0 / 0';
+
+        dom.workspaceSection.classList.add('hidden');
+        dom.uploadSection.classList.remove('hidden');
+        dom.wipeBtn.disabled = true;
+
+        updateViewToggleButtons();
+      }
+
+      // =========================================================================
+      // 5. DOM RENDERING & EVENT WIRING
+      // =========================================================================
+
+      function getFilteredEntries() {
+        const q = state.searchQuery.trim().toLowerCase();
+        return state.entries.filter((entry) => {
+          if (state.statusFilter === 'pending' && entry.done) return false;
+          if (state.statusFilter === 'done' && !entry.done) return false;
+          if (!q) return true;
+          return (
+            entry.name.toLowerCase().includes(q) ||
+            entry.issuer.toLowerCase().includes(q) ||
+            entry.username.toLowerCase().includes(q)
+          );
+        });
+      }
+
+      function updateProgressStat() {
+        let doneCount = 0;
+        for (let i = 0; i < state.entries.length; i++) {
+          if (state.entries[i].done) doneCount++;
+        }
+        dom.statProgress.textContent = doneCount + ' / ' + state.entries.length;
+      }
+
+      function updateViewToggleButtons() {
+        const isSingle = state.viewMode === 'single';
+        dom.viewSingleBtn.setAttribute('aria-pressed', String(isSingle));
+        dom.viewGridBtn.setAttribute('aria-pressed', String(!isSingle));
+      }
+
+      function buildCardElement(entry, isSingleView) {
+        const card = document.createElement('article');
+        card.className = (isSingleView ? 'single-card' : 'grid-card') + (entry.done ? ' is-done' : '');
+
+        // QR Frame + Canvas
+        const qrFrame = document.createElement('div');
+        qrFrame.className = 'qr-frame';
+        const canvas = document.createElement('canvas');
+        canvas.setAttribute('aria-label', 'TOTP QR code for ' + entry.name);
+        qrFrame.appendChild(canvas);
+
+        try {
+          renderQrToCanvas(canvas, entry.otpauthUri, {
+            targetPx: isSingleView ? 320 : 210,
+            quietModules: 4,
+            ecLevel: 'M'
+          });
+        } catch {
+          qrFrame.textContent = 'QR encoding error';
+        }
+
+        // Metadata container
+        const meta = document.createElement('div');
+        meta.className = 'card-meta';
+
+        if (entry.issuer) {
+          const issuerEl = document.createElement('div');
+          issuerEl.className = 'card-issuer';
+          issuerEl.textContent = entry.issuer;
+          meta.appendChild(issuerEl);
+        }
+
+        const titleEl = document.createElement('h2');
+        titleEl.className = 'card-title';
+        titleEl.textContent = entry.name;
+        meta.appendChild(titleEl);
+
+        if (entry.username) {
+          const userEl = document.createElement('div');
+          userEl.className = 'card-user';
+          userEl.textContent = entry.username;
+          meta.appendChild(userEl);
+        }
+
+        // Badges (non-standard params + done)
+        if (entry.warnings.length > 0 || entry.done) {
+          const badges = document.createElement('div');
+          badges.className = 'badges-row';
+          if (entry.warnings.length > 0) {
+            const warnBadge = document.createElement('span');
+            warnBadge.className = 'badge-warn';
+            warnBadge.title = 'Some authenticator apps default to SHA1 / 6 digits / 30s and may handle non-standard parameters differently.';
+            warnBadge.textContent = 'Non-standard: ' + entry.warnings.join(' · ');
+            badges.appendChild(warnBadge);
+          }
+          if (entry.done) {
+            const doneBadge = document.createElement('span');
+            doneBadge.className = 'badge-done';
+            doneBadge.textContent = 'Done';
+            badges.appendChild(doneBadge);
+          }
+          meta.appendChild(badges);
+        }
+
+        // Masked Secret Row with Reveal Toggle
+        const secretRow = document.createElement('div');
+        secretRow.className = 'secret-row';
+
+        const secretLabel = document.createElement('span');
+        secretLabel.className = 'secret-label';
+        secretLabel.textContent = 'Secret';
+
+        const secretVal = document.createElement('code');
+        secretVal.className = 'secret-value';
+        secretVal.textContent = entry.revealed ? entry.secret : '••••••';
+
+        const revealBtn = document.createElement('button');
+        revealBtn.type = 'button';
+        revealBtn.className = 'btn-mini';
+        revealBtn.setAttribute('aria-pressed', String(entry.revealed));
+        revealBtn.textContent = entry.revealed ? 'Hide' : 'Reveal';
+        revealBtn.addEventListener('click', () => {
+          entry.revealed = !entry.revealed;
+          secretVal.textContent = entry.revealed ? entry.secret : '••••••';
+          revealBtn.setAttribute('aria-pressed', String(entry.revealed));
+          revealBtn.textContent = entry.revealed ? 'Hide' : 'Reveal';
+        });
+
+        secretRow.appendChild(secretLabel);
+        secretRow.appendChild(secretVal);
+        secretRow.appendChild(revealBtn);
+        meta.appendChild(secretRow);
+
+        // Done Checkbox (strictly in-memory)
+        const doneLabel = document.createElement('label');
+        doneLabel.className = 'done-toggle' + (entry.done ? ' is-checked' : '');
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.checked = entry.done;
+        checkbox.autocomplete = 'off';
+        checkbox.addEventListener('change', () => {
+          entry.done = checkbox.checked;
+          updateProgressStat();
+          renderWorkspace();
+        });
+        const doneText = document.createElement('span');
+        doneText.textContent = entry.done ? 'Marked Done' : 'Mark as Done';
+
+        doneLabel.appendChild(checkbox);
+        doneLabel.appendChild(doneText);
+        meta.appendChild(doneLabel);
+
+        card.appendChild(qrFrame);
+        card.appendChild(meta);
+        return card;
+      }
+
+      function maskAllSecretsExcept(activeId) {
+        for (let i = 0; i < state.entries.length; i++) {
+          if (state.entries[i].id !== activeId) {
+            state.entries[i].revealed = false;
+          }
+        }
+      }
+
+      function renderWorkspace() {
+        updateProgressStat();
+        updateViewToggleButtons();
+
+        clearAllCanvases();
+        dom.singleCardHost.replaceChildren();
+        dom.gridHost.replaceChildren();
+
+        const filtered = getFilteredEntries();
+
+        if (state.entries.length === 0) {
+          dom.singleView.classList.add('hidden');
+          dom.gridView.classList.add('hidden');
+          dom.emptyState.classList.remove('hidden');
+          dom.emptyState.textContent = 'No TOTP tokens were found in this Bitwarden export.';
+          return;
+        }
+
+        if (filtered.length === 0) {
+          dom.singleView.classList.add('hidden');
+          dom.gridView.classList.add('hidden');
+          dom.emptyState.classList.remove('hidden');
+          dom.emptyState.textContent = 'No tokens match your current filter.';
+          return;
+        }
+
+        dom.emptyState.classList.add('hidden');
+
+        if (state.viewMode === 'single') {
+          dom.gridView.classList.add('hidden');
+          dom.singleView.classList.remove('hidden');
+
+          if (state.singleIndex >= filtered.length) state.singleIndex = filtered.length - 1;
+          if (state.singleIndex < 0) state.singleIndex = 0;
+
+          const activeEntry = filtered[state.singleIndex];
+          maskAllSecretsExcept(activeEntry.id);
+
+          dom.singleCounter.textContent = (state.singleIndex + 1) + ' of ' + filtered.length;
+          dom.prevCardBtn.disabled = state.singleIndex <= 0;
+          dom.nextCardBtn.disabled = state.singleIndex >= filtered.length - 1;
+
+          dom.singleCardHost.appendChild(buildCardElement(activeEntry, true));
+        } else {
+          dom.singleView.classList.add('hidden');
+          dom.gridView.classList.remove('hidden');
+
+          const totalPages = Math.max(1, Math.ceil(filtered.length / GRID_PAGE_SIZE));
+          if (state.gridPage >= totalPages) state.gridPage = totalPages - 1;
+          if (state.gridPage < 0) state.gridPage = 0;
+
+          const start = state.gridPage * GRID_PAGE_SIZE;
+          const pageItems = filtered.slice(start, start + GRID_PAGE_SIZE);
+
+          for (let i = 0; i < pageItems.length; i++) {
+            dom.gridHost.appendChild(buildCardElement(pageItems[i], false));
+          }
+
+          if (totalPages > 1) {
+            dom.gridPagination.classList.remove('hidden');
+            dom.pageCounter.textContent = 'Page ' + (state.gridPage + 1) + ' of ' + totalPages;
+            dom.prevPageBtn.disabled = state.gridPage <= 0;
+            dom.nextPageBtn.disabled = state.gridPage >= totalPages - 1;
+          } else {
+            dom.gridPagination.classList.add('hidden');
+          }
+        }
+      }
+
+      function showUploadError(title, message) {
+        dom.uploadErrorTitle.textContent = title;
+        dom.uploadErrorMessage.textContent = message;
+        dom.uploadError.classList.remove('hidden');
+      }
+
+      function loadBitwardenJsonText(jsonText) {
+        const result = parseBitwardenExport(jsonText);
+        if (!result.ok) {
+          showUploadError(
+            result.isEncrypted ? 'Encrypted Export Rejected' : 'Could Not Parse Export',
+            result.error
+          );
+          return;
+        }
+
+        state.entries = result.entries;
+        state.diagnostics = result.diagnostics;
+        state.stats = result.stats;
+        state.singleIndex = 0;
+        state.gridPage = 0;
+        state.searchQuery = '';
+        state.statusFilter = 'all';
+        state.viewMode = 'single';
+
+        dom.uploadError.classList.add('hidden');
+        dom.uploadSection.classList.add('hidden');
+        dom.workspaceSection.classList.remove('hidden');
+        dom.wipeBtn.disabled = false;
+
+        dom.statExtracted.textContent = String(result.stats.extracted);
+        dom.statSkipped.textContent = String(result.stats.skippedNoTotp);
+        dom.statErrors.textContent = String(result.stats.invalidErrors);
+
+        dom.diagnosticsList.replaceChildren();
+        if (result.diagnostics.length > 0) {
+          dom.toggleDiagBtn.classList.remove('hidden');
+          for (let i = 0; i < result.diagnostics.length; i++) {
+            const d = result.diagnostics[i];
+            const li = document.createElement('li');
+            li.textContent = 'Item #' + (d.index + 1) + ' (' + d.itemName + '): ' + d.reason;
+            dom.diagnosticsList.appendChild(li);
+          }
+        } else {
+          dom.toggleDiagBtn.classList.add('hidden');
+          dom.diagnosticsPanel.classList.add('hidden');
+        }
+
+        renderWorkspace();
+      }
+
+      function handleSelectedFile(file) {
+        if (!file) return;
+        const lowerName = (file.name || '').toLowerCase();
+        if (lowerName && !lowerName.endsWith('.json') && file.type !== 'application/json') {
+          showUploadError('Unsupported File Type', 'Please select a .json file exported from Bitwarden.');
+          return;
+        }
+
+        const reader = new FileReader();
+        reader.onload = () => {
+          const text = typeof reader.result === 'string' ? reader.result : '';
+          loadBitwardenJsonText(text);
+          dom.fileInput.value = '';
+        };
+        reader.onerror = () => {
+          showUploadError('File Read Error', 'Unable to read the selected file in memory.');
+          dom.fileInput.value = '';
+        };
+        reader.readAsText(file);
+      }
+
+      // Wire file input & drag-and-drop
+      dom.chooseFileBtn.addEventListener('click', () => {
+        dom.fileInput.click();
+      });
+
+      dom.fileInput.addEventListener('change', () => {
+        const file = dom.fileInput.files && dom.fileInput.files[0];
+        if (file) handleSelectedFile(file);
+      });
+
+      dom.dropzone.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dom.dropzone.classList.add('is-dragover');
+      });
+
+      dom.dropzone.addEventListener('dragleave', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dom.dropzone.classList.remove('is-dragover');
+      });
+
+      dom.dropzone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dom.dropzone.classList.remove('is-dragover');
+        const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (file) handleSelectedFile(file);
+      });
+
+      // Prevent browser from navigating if file dropped outside dropzone
+      window.addEventListener('dragover', (e) => e.preventDefault());
+      window.addEventListener('drop', (e) => e.preventDefault());
+
+      // Search & Filter controls
+      dom.searchInput.addEventListener('input', () => {
+        state.searchQuery = dom.searchInput.value;
+        state.singleIndex = 0;
+        state.gridPage = 0;
+        dom.clearSearchBtn.classList.toggle('hidden', !state.searchQuery);
+        renderWorkspace();
+      });
+
+      dom.clearSearchBtn.addEventListener('click', () => {
+        dom.searchInput.value = '';
+        state.searchQuery = '';
+        state.singleIndex = 0;
+        state.gridPage = 0;
+        dom.clearSearchBtn.classList.add('hidden');
+        renderWorkspace();
+        dom.searchInput.focus();
+      });
+
+      dom.statusFilter.addEventListener('change', () => {
+        state.statusFilter = dom.statusFilter.value;
+        state.singleIndex = 0;
+        state.gridPage = 0;
+        renderWorkspace();
+      });
+
+      // View mode toggle
+      dom.viewSingleBtn.addEventListener('click', () => {
+        state.viewMode = 'single';
+        renderWorkspace();
+      });
+
+      dom.viewGridBtn.addEventListener('click', () => {
+        state.viewMode = 'grid';
+        renderWorkspace();
+      });
+
+      // Single-card navigation
+      dom.prevCardBtn.addEventListener('click', () => {
+        if (state.singleIndex > 0) {
+          state.singleIndex--;
+          renderWorkspace();
+        }
+      });
+
+      dom.nextCardBtn.addEventListener('click', () => {
+        const filtered = getFilteredEntries();
+        if (state.singleIndex < filtered.length - 1) {
+          state.singleIndex++;
+          renderWorkspace();
+        }
+      });
+
+      // Grid pagination
+      dom.prevPageBtn.addEventListener('click', () => {
+        if (state.gridPage > 0) {
+          state.gridPage--;
+          renderWorkspace();
+        }
+      });
+
+      dom.nextPageBtn.addEventListener('click', () => {
+        const filtered = getFilteredEntries();
+        const totalPages = Math.max(1, Math.ceil(filtered.length / GRID_PAGE_SIZE));
+        if (state.gridPage < totalPages - 1) {
+          state.gridPage++;
+          renderWorkspace();
+        }
+      });
+
+      // Keyboard arrow navigation in Single-Card View
+      window.addEventListener('keydown', (e) => {
+        if (state.viewMode !== 'single' || dom.workspaceSection.classList.contains('hidden')) return;
+        const activeTag = document.activeElement ? document.activeElement.tagName : '';
+        if (activeTag === 'INPUT' || activeTag === 'SELECT' || activeTag === 'TEXTAREA') return;
+
+        const filtered = getFilteredEntries();
+        if (e.key === 'ArrowLeft' && state.singleIndex > 0) {
+          e.preventDefault();
+          state.singleIndex--;
+          renderWorkspace();
+        } else if (e.key === 'ArrowRight' && state.singleIndex < filtered.length - 1) {
+          e.preventDefault();
+          state.singleIndex++;
+          renderWorkspace();
+        }
+      });
+
+      // Diagnostics toggle
+      dom.toggleDiagBtn.addEventListener('click', () => {
+        const isHidden = dom.diagnosticsPanel.classList.toggle('hidden');
+        dom.toggleDiagBtn.setAttribute('aria-expanded', String(!isHidden));
+        dom.toggleDiagBtn.textContent = isHidden ? 'View details' : 'Hide details';
+      });
+
+      // Explicit wipe & lifecycle cleanup
+      dom.wipeBtn.addEventListener('click', wipeAllState);
+      window.addEventListener('pagehide', wipeAllState);
+      window.addEventListener('beforeunload', wipeAllState);
+    })();
+  </script>
+</body>
+</html>
