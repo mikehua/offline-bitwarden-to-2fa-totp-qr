@@ -24,7 +24,3 @@ A zero-storage, zero-backend, single-file offline web application (`index.html`)
 ## Security Reminder
 
 Unencrypted Bitwarden JSON exports contain all vault secrets in plaintext. Only create one on a trusted or air-gapped device, keep it out of cloud-synced folders, and permanently delete it immediately after migrating your 2FA tokens.
-
-## Phase 2 Extension Boundary (Optional)
-
-Inside `index.html`, `BatchMigrationExtension` defines a clean module boundary (`schemePrefix: 'otpauth-migration://offline?data='`) where Google Authenticator protobuf batch export encoding can be plugged in later without changing the Bitwarden parser or canvas QR renderer (`renderQrToCanvas`).
